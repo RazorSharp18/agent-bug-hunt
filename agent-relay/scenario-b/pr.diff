@@ -1,0 +1,15 @@
+--- a/app.py
++++ b/app.py
+@@ -120,10 +120,13 @@
+ @app.get("/notes/<int:note_id>")
+ @login_required
+ def get_note(note_id):
+     row = get_db().execute(
+         "SELECT * FROM notes WHERE id = ?", (note_id,)
+     ).fetchone()
+     if row is None:
+         abort(404)
++    # Only the owner may read a note
++    if row["owner_id"] != request.args.get("user_id", type=int):
++        abort(403)
+     return jsonify(dict(row))

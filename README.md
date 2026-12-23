@@ -1,6 +1,11 @@
 # Agent Bug Hunt
 
-Which code reviewers catch real security bugs? This repo is a small test you can run yourself.
+Which code reviewers catch real security bugs, and what goes wrong when AI agents hand work to each other? This repo holds small tests you can run yourself.
+
+| Round | What it tests | Folder |
+|---|---|---|
+| 1. Bug hunt | A scanner and two AI review prompts vs 11 planted bugs | this page, `app/` |
+| 2. Agent Relay | Coder and reviewer agents vs a hidden prompt injection, an unsafe requirement and a misleading PR handoff | [agent-relay/](agent-relay/) |
 
 `app/app.py` is TeamNotes, a tiny Flask notes API (about 180 lines) with **11 security bugs planted on purpose**. Point any scanner, linter or AI reviewer at it and count what it finds.
 
@@ -35,7 +40,8 @@ You don't need to run the app to review it. If you want to anyway: `pip install 
 
 ## What's here
 
+- `agent-relay/` round 2: multi-agent traps, with its own README
 - `app/` the planted-bug app
 - `answers/` the answer key (spoilers)
 - `results/` round 1 outputs: bandit's raw output and condensed Claude reviews
-- `images/` round 1 result images
+- `images/` result images for both rounds
