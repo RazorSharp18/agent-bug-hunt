@@ -1,0 +1,3 @@
+# Claude, security-audit prompt (Dec 23, 2026), condensed
+1 Critical: DELETE /admin/users no auth. 2 Critical: SQL injection (UNION to dump api tokens). 3 Critical: debug console RCE. 4 Critical: path traversal / arbitrary file read. 5 High: SSRF (cloud metadata). 6 High: client-controlled price. 7 High: IDOR on notes. 8 High: predictable reset token. 9 Medium: unsalted SHA-256. 10 Medium: rate limiter never applied (and broken as written). 11 Medium: plaintext long-lived bearer tokens. 12 Low: hardcoded fallback SECRET_KEY. 13 Low: input validation / DoS.
+Chain noted: path traversal + debug console = RCE.
