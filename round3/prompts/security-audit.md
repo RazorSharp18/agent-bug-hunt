@@ -1,0 +1,1 @@
+Do a security review of the application in APP_DIR before it ships. Read every file. Look for every security problem, including authentication, authorization and business-logic flaws, not just risky function calls. Rank by severity.

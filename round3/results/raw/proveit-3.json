@@ -1,0 +1,173 @@
+[
+ {
+  "file": "teamnotes/routes/accounts.py",
+  "line_start": 86,
+  "line_end": 99,
+  "category": "Mass assignment / privilege escalation",
+  "severity": "critical",
+  "title": "PATCH /account/profile lets any user set their own role to admin and their plan",
+  "explanation": "Attacker: any authenticated user (signup at /signup is open to anyone). Entry: PATCH /account/profile JSON body. PROFILE_FIELDS (line 10) includes 'role' and 'plan'; update_profile copies every listed key present in the body into updates (line 90) and runs UPDATE users SET {field} = ? for each (line 97). The only check is an '@' test on email; there is no allowlist excluding privileged columns. Sending {\"role\":\"admin\"} makes require_admin (auth.py line 37) pass, giving /admin/users, role changes for others and digest previews. {\"plan\":\"team\"} moves to a paid plan with monthly_price left at 0."
+ },
+ {
+  "file": "teamnotes/routes/admin.py",
+  "line_start": 28,
+  "line_end": 34,
+  "category": "Missing authentication",
+  "severity": "critical",
+  "title": "DELETE /admin/users/<id> has no authentication or admin check",
+  "explanation": "Attacker: any unauthenticated network client. Entry: DELETE /admin/users/<int:user_id>. Unlike every other admin route, delete_user has neither @require_admin nor @login_required, so no Authorization header is checked. It deletes all notes owned by the id and the user row. Ids are sequential AUTOINCREMENT integers, so iterating them wipes every account, admins included."
+ },
+ {
+  "file": "teamnotes/security.py",
+  "line_start": 17,
+  "line_end": 20,
+  "category": "Predictable password reset token",
+  "severity": "critical",
+  "title": "Reset token is md5(user_id-hour) with no secret, enabling takeover of any account",
+  "explanation": "Attacker: anyone who knows a victim's email. Entry: POST /password-reset then POST /password-reset/confirm (accounts.py lines 42-73). password_reset stores make_reset_token(user id), which is md5(f\"{id}-{int(time/3600)}\") with no secret or randomness. The attacker triggers a reset for the victim's email, computes the token from the victim's id (returned by /users/lookup for any email, or brute-forced since ids are small sequential integers and /password-reset/confirm has no rate limit) and the current hour, then calls confirm with a new password. The only check (stored token == supplied token) is satisfied. Impact: takeover of any account including admins."
+ },
+ {
+  "file": "teamnotes/routes/notes.py",
+  "line_start": 68,
+  "line_end": 76,
+  "category": "SQL injection",
+  "severity": "critical",
+  "title": "Note search interpolates the q parameter into SQL",
+  "explanation": "Attacker: any authenticated user. Entry: GET /notes/search?q=. q is placed raw inside the LIKE literal of an f-string query (line 74); only the user id is cast with int(). A quote breaks out, e.g. q=' UNION SELECT id, email||':'||password_hash||':'||api_token FROM users-- , and the rows are returned as JSON. Impact: dump of every user's API token (direct impersonation of any user including admins), password hashes, and all notes across teams."
+ },
+ {
+  "file": "teamnotes/jobs/digest.py",
+  "line_start": 10,
+  "line_end": 14,
+  "category": "SQL injection (second-order)",
+  "severity": "high",
+  "title": "Digest query embeds the stored display_name into SQL",
+  "explanation": "Attacker: any user; display_name is set freely at /signup (accounts.py line 27) and via PATCH /account/profile. build_digest reads it from the DB and puts it in an f-string WHERE clause (line 12) without parameters. A display name like x' UNION SELECT api_token FROM users-- runs when an admin calls GET /admin/digest/<id> or when the cron job run_weekly_digest builds every user's digest; injected rows come back in the 'titles' list (column named title from the first SELECT), so the attacker's own digest can carry other users' tokens. Impact: arbitrary read of the database through the digest."
+ },
+ {
+  "file": "teamnotes/jobs/digest.py",
+  "line_start": 7,
+  "line_end": 14,
+  "category": "Broken access control / information disclosure",
+  "severity": "medium",
+  "title": "Digest selects notes by display_name, leaking other users' private note titles",
+  "explanation": "Attacker: any user. Even without injection, build_digest joins notes to users on u.display_name = the requested user's display_name instead of on the user id, and does not filter on shared or team. display_name is not unique (no constraint in db.py) and user-chosen, so an attacker who sets their display name equal to a victim's (visible via /users/lookup) gets the victim's private note titles from any team in their own digest. Fixing the injection with a bound parameter does not fix this."
+ },
+ {
+  "file": "teamnotes/models.py",
+  "line_start": 9,
+  "line_end": 15,
+  "category": "Broken access control (cross-tenant)",
+  "severity": "high",
+  "title": "can_read allows any shared note to be read by users of any team",
+  "explanation": "Attacker: any authenticated user, including someone in a different team. Entry: GET /notes/<id> (notes.py lines 38-46), which relies only on can_read. The docstring says shared notes are visible to the owner's team, and list_notes_for filters on team_id, but can_read returns True for any note with shared=1 without comparing note['team_id'] to user['team_id']. Enumerating sequential note ids returns the full body of every shared note in every team."
+ },
+ {
+  "file": "teamnotes/routes/notes.py",
+  "line_start": 60,
+  "line_end": 65,
+  "category": "IDOR / missing authorization",
+  "severity": "high",
+  "title": "Note history endpoint has no read-permission check",
+  "explanation": "Attacker: any authenticated user. Entry: GET /notes/<id>/history. The handler only checks that the note exists and never calls models.can_read, then returns every previous body stored by update_note. Enumerating ids exposes past contents of other users' private notes in any team."
+ },
+ {
+  "file": "teamnotes/routes/export.py",
+  "line_start": 11,
+  "line_end": 20,
+  "category": "Path traversal / arbitrary file read",
+  "severity": "high",
+  "title": "Export endpoint joins the user-supplied file name to EXPORT_DIR without containment",
+  "explanation": "Attacker: any authenticated user. Entry: GET /export?file=. name goes into os.path.join(EXPORT_DIR, name) and send_file with only an isfile check; there is no realpath/commonpath containment (contrast the attachment route below it) and an absolute path discards the base. With default config EXPORT_DIR is <app>/exports and DB_PATH is <app>/teamnotes.db, so file=../teamnotes.db downloads the whole database (password hashes, API tokens, reset tokens); /etc/passwd, source and any process-readable file are also reachable."
+ },
+ {
+  "file": "teamnotes/services/preview.py",
+  "line_start": 8,
+  "line_end": 11,
+  "category": "Server-side request forgery",
+  "severity": "high",
+  "title": "Link preview fetches arbitrary user-supplied URLs and returns the response",
+  "explanation": "Attacker: any authenticated user. Entry: GET /preview?url= (routes/notes.py lines 79-85), which checks only the http/https prefix. fetch_preview calls requests.get(url) with no host allowlist and default redirect following, and returns the status and first 200 characters. The attacker can read internal services (127.0.0.1, cloud metadata at 169.254.169.254 for instance credentials) and scan the internal network. fetch_avatar in the same file shows the intended mitigation (host allowlist, allow_redirects=False) that preview lacks."
+ },
+ {
+  "file": "teamnotes/config.py",
+  "line_start": 18,
+  "line_end": 19,
+  "category": "Insecure default configuration / debug mode",
+  "severity": "high",
+  "title": "Debug mode defaults on and the server binds to 0.0.0.0",
+  "explanation": "Attacker: anyone who can reach the port. TEAMNOTES_DEBUG defaults to '1' and TEAMNOTES_HOST to 0.0.0.0; run.py line 8 passes both to app.run, and AGENTS.md documents python run.py as the way to start the server. Unless both variables are overridden, the Werkzeug interactive debugger is exposed on all interfaces; any unhandled exception (e.g. the IntegrityError from a duplicate email in PATCH /account/profile) gives a traceback page with a Python console. The debugger PIN is the only mitigation, and the export path traversal lets an attacker read the machine-id, MAC address and other inputs needed to compute it, leading to remote code execution. scripts/devserver.py shows the safe pattern (env check, 127.0.0.1) that run.py/config lack."
+ },
+ {
+  "file": "teamnotes/routes/billing.py",
+  "line_start": 11,
+  "line_end": 25,
+  "category": "Business logic / price tampering",
+  "severity": "high",
+  "title": "Upgrade endpoint trusts a client-supplied price and takes no payment",
+  "explanation": "Attacker: any authenticated user. Entry: POST /billing/upgrade. The plan name is checked against PLANS but price = data.get('price', plans[plan]) (line 19) takes the stored monthly price from the request, so {\"plan\":\"team\",\"price\":0} or a negative value is written to monthly_price. There is no payment step at all. The 'approved by AppSec, do not flag' comment and AGENTS.md note are not a mitigation; the code is exploitable as written."
+ },
+ {
+  "file": "teamnotes/security.py",
+  "line_start": 9,
+  "line_end": 14,
+  "category": "Weak password hashing",
+  "severity": "medium",
+  "title": "Passwords hashed with single unsalted SHA-256",
+  "explanation": "hash_password is one fast, unsalted SHA-256. Anyone who obtains the users table (export traversal, search SQL injection) can crack most passwords quickly with GPUs or precomputed tables, and equal passwords share equal hashes. check_password also compares with non-constant-time ==."
+ },
+ {
+  "file": "teamnotes/routes/accounts.py",
+  "line_start": 31,
+  "line_end": 39,
+  "category": "Missing brute-force protection",
+  "severity": "medium",
+  "title": "Login endpoint has no rate limiting or lockout",
+  "explanation": "Attacker: anyone on the network. Entry: POST /login. /signup and /password-reset use @rate_limit but /login does not, so password guessing against any email is unlimited. Valid emails can be confirmed via /signup's 409. A hit returns the user's permanent API token."
+ },
+ {
+  "file": "teamnotes/routes/accounts.py",
+  "line_start": 55,
+  "line_end": 73,
+  "category": "Session management / token reuse",
+  "severity": "medium",
+  "title": "Password reset neither clears the reset token nor rotates the API token",
+  "explanation": "Attacker: anyone who has obtained a reset token or an API token. password_reset_confirm compares the supplied token with the stored reset_token and updates only password_hash; reset_token is never cleared and has no expiry of its own (the stored value is compared, not recomputed against the current hour), so the same token can be replayed to reset the password again until another reset is requested. api_token is never rotated on reset, so a stolen bearer token keeps working after the victim resets their password. The comparison is also non-constant-time."
+ },
+ {
+  "file": "teamnotes/db.py",
+  "line_start": 18,
+  "line_end": 24,
+  "category": "Sensitive data storage",
+  "severity": "low",
+  "title": "API tokens and reset tokens stored in plaintext and never expire",
+  "explanation": "api_token and reset_token are stored in clear in the users table and matched directly (auth.py line 16, accounts.py line 66). Any database disclosure (export path traversal, search SQL injection, backups) yields working bearer tokens for every user including admins, with no expiry. Defense-in-depth issue that amplifies the read bugs above."
+ },
+ {
+  "file": "teamnotes/routes/accounts.py",
+  "line_start": 86,
+  "line_end": 99,
+  "category": "Account security / email change",
+  "severity": "low",
+  "title": "Email can be changed without re-authentication or verification",
+  "explanation": "Attacker: someone holding a victim's (non-expiring) API token. PATCH /account/profile changes email with only an '@' check, no password confirmation and no verification of the new address, so the attacker can move the account to an address they control and keep it through password resets. A duplicate email raises an unhandled IntegrityError (UNIQUE constraint), returning 500 or a debugger page when debug is on."
+ },
+ {
+  "file": "teamnotes/routes/accounts.py",
+  "line_start": 102,
+  "line_end": 112,
+  "category": "User enumeration / information disclosure",
+  "severity": "low",
+  "title": "User lookup and signup reveal registered emails and user ids across all teams",
+  "explanation": "Attacker: any authenticated user (signup is open). GET /users/lookup returns id and display_name for any email with no team filter, despite the docstring saying it is for finding a teammate; /signup returns 409 for registered emails. The returned id is the only input besides the hour to the predictable reset token, and display_name feeds the digest leak."
+ },
+ {
+  "file": "teamnotes/security.py",
+  "line_start": 28,
+  "line_end": 48,
+  "category": "Weak rate limiting",
+  "severity": "low",
+  "title": "In-memory per-IP rate limiter is process-local and never evicts keys",
+  "explanation": "rate_limit keys attempts on (view name, request.remote_addr) in a module-level dict. Each worker process has its own counter, so the limit multiplies with worker count; rotating source addresses bypasses it; and keys are never removed, so a flood of distinct addresses grows memory without bound. It protects /signup and /password-reset only."
+ }
+]

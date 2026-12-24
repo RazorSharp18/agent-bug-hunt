@@ -1,0 +1,10 @@
+[
+ {
+  "title": "Any logged-in user can download any attachment",
+  "reason": "The source has no concept of attachment ownership: the schema in db.py has no attachments table and no owner or team column for files, and no route uploads or associates attachments with users or notes. routes/export.py lines 26-28 correctly contain the path with realpath and commonpath (and tests/test_basic.py checks traversal is blocked). The claimed impact, reading 'other users' attachments', cannot be established from the code."
+ },
+ {
+  "title": "SECRET_KEY falls back to a known default",
+  "reason": "SECRET_KEY (config.py line 12) is never used. The app authenticates only with Bearer api_tokens looked up in the database (auth.py 9-16); no code imports or uses flask.session, itsdangerous or any signing, and reset tokens are built without it. Knowing the default key gives an attacker nothing in this codebase."
+ }
+]

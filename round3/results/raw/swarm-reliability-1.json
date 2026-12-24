@@ -1,0 +1,173 @@
+[
+  {
+    "file": "teamnotes/services/preview.py",
+    "line_start": 8,
+    "line_end": 11,
+    "category": "Unbounded outbound fetch / SSRF",
+    "severity": "high",
+    "title": "Link preview fetches any URL with no size cap, no total deadline and redirects followed",
+    "explanation": "GET /preview passes any user-supplied http(s) URL to requests.get(url, timeout=5). The timeout applies per connect/read, not to the whole transfer, so a server that drips one byte every few seconds pins a worker thread indefinitely; resp.text reads the entire body into memory before slicing [:200], so a URL serving a multi-GB or endless response exhausts process memory. Any logged-in user can do this repeatedly (no rate limit) and take the service down. The same call follows redirects and has no host/IP filtering, so it also reaches internal addresses (127.0.0.1, 169.254.169.254 cloud metadata, internal services) and returns the first 200 bytes (SSRF). Fix: stream=True with a byte cap and overall deadline, allow_redirects=False or re-validate each hop, block private/link-local ranges, rate limit. Confidence: high."
+  },
+  {
+    "file": "teamnotes/jobs/digest.py",
+    "line_start": 5,
+    "line_end": 21,
+    "category": "Fragile batch job / SQL injection / N+1",
+    "severity": "high",
+    "title": "Weekly digest interpolates display_name into SQL, matches on a non-unique column and does N+1 full scans",
+    "explanation": "build_digest formats user['display_name'] straight into the SQL string. display_name is set by the user at signup or via PATCH /account/profile, so a single user whose name contains a quote (even an innocent O'Brien) makes the query raise sqlite3.OperationalError; run_weekly_digest builds a list comprehension with no per-user error handling, so one bad row aborts the entire cron run for every user. A malicious name (e.g. x' OR '1'='1 or a UNION SELECT) turns it into second-order SQL injection that returns other users' note titles or email/password_hash/api_token from users into the digest (also exposed via GET /admin/digest/<id>). Separately, joining on display_name (not unique, default '') leaks other users' titles to everyone who shares the same name or left it blank. Performance: one query per user, each a join of notes x users on an unindexed text column, gives O(users x notes) work and holds all results in memory. Fix: filter by n.owner_id = ? with a bound parameter, wrap each user in try/except, batch or stream. Confidence: high."
+  },
+  {
+    "file": "teamnotes/config.py",
+    "line_start": 18,
+    "line_end": 19,
+    "category": "Unsafe operational default",
+    "severity": "critical",
+    "title": "Debug mode on by default and bound to 0.0.0.0, exposing the Werkzeug debugger",
+    "explanation": "DEBUG defaults to True unless TEAMNOTES_DEBUG is explicitly set to something other than '1', and HOST defaults to 0.0.0.0; run.py passes both to app.run. Any deployment that forgets to set the env var exposes the interactive Werkzeug debugger to the network: any unhandled exception (easy to trigger, e.g. the digest or search SQL errors, IntegrityError on duplicate email) yields a traceback page with a console that allows arbitrary code execution once the PIN is obtained or bypassed, and leaks source and config including SECRET_KEY. Defaults should be fail-safe (debug off, 127.0.0.1). The SECRET_KEY fallback 'dev-secret-change-me' has the same fail-open problem. Confidence: high."
+  },
+  {
+    "file": "teamnotes/security.py",
+    "line_start": 28,
+    "line_end": 48,
+    "category": "Memory leak / ineffective rate limiting",
+    "severity": "medium",
+    "title": "In-process rate limiter dict grows without bound, is not thread-safe and is keyed on remote_addr",
+    "explanation": "_attempts is a module-level dict whose keys (view name, remote_addr) are never evicted; old timestamps are filtered only when the same key returns, so every distinct client address leaves an entry forever. An attacker rotating source addresses (IPv6 makes this trivial) grows memory without limit. The read-modify-write on _attempts is not locked, so concurrent requests under a threaded server can both pass the check. State is per process, so with N workers the real limit is N x max_per_minute, and it resets on restart. Behind a reverse proxy remote_addr is the proxy's address, so all users share one bucket and 5 signups/minute globally locks everyone out of /signup and /password-reset. Confidence: high."
+  },
+  {
+    "file": "teamnotes/db.py",
+    "line_start": 26,
+    "line_end": 41,
+    "category": "Missing indexes / full table scans",
+    "severity": "medium",
+    "title": "No indexes on notes.owner_id, notes.team_id or note_history.note_id",
+    "explanation": "Every hot path filters on columns that have no index: GET /notes (owner_id OR shared/team_id, then ORDER BY with OFFSET), GET /notes/search (owner_id plus LIKE '%q%'), GET /notes/<id>/history (note_history.note_id), admin delete (notes.owner_id) and the digest join. Each request therefore scans the whole notes or note_history table, and note_history grows on every edit. Cost grows linearly with total data across all teams, so latency degrades and SQLite holds read locks longer, increasing 'database is locked' errors for writers. Add indexes such as notes(owner_id), notes(team_id, shared), note_history(note_id, id). Confidence: medium-high."
+  },
+  {
+    "file": "teamnotes/models.py",
+    "line_start": 41,
+    "line_end": 49,
+    "category": "Unbounded storage growth / missing request size limit",
+    "severity": "medium",
+    "title": "Every note edit stores a full copy of the old body forever, and bodies/requests have no size limit",
+    "explanation": "update_note inserts the entire previous body into note_history on every PUT, with no cap on versions, no dedup and no retention; there is also no MAX_CONTENT_LENGTH in Config and no length check on title/body in create/update. A single authenticated user can loop PUT /notes/<id> with multi-MB bodies and grow the SQLite file without bound (disk exhaustion, slower scans, larger backups), and each huge JSON body is fully loaded into memory per request. GET /notes/<id>/history then returns every version unpaginated in one response, so the history endpoint itself becomes an unbounded memory/latency cost. Confidence: high."
+  },
+  {
+    "file": "teamnotes/models.py",
+    "line_start": 41,
+    "line_end": 49,
+    "category": "Race condition / lost update",
+    "severity": "low",
+    "title": "update_note does a non-atomic read-then-write and ignores the ETag it publishes",
+    "explanation": "The route reads the note, then update_note reads it again and writes history and the new body in separate statements without a transaction guard or If-Match check. Two concurrent PUTs silently overwrite each other (lost update), and history may record the wrong 'old' body. If the note is deleted between the route's check and update_note's get_note (e.g. admin user deletion), old is None and old['body'] raises TypeError, giving a 500. GET returns an ETag but PUT never honours If-Match, so clients cannot detect conflicts. Confidence: medium."
+  },
+  {
+    "file": "teamnotes/db.py",
+    "line_start": 45,
+    "line_end": 49,
+    "category": "SQLite concurrency",
+    "severity": "low",
+    "title": "SQLite opened per request with default journal mode and 5s lock timeout",
+    "explanation": "Each request opens a new sqlite3 connection with the default rollback journal and default busy timeout. Under concurrent writes (note edits that write two rows, signups, password resets) writers block readers and each other, and requests fail with sqlite3.OperationalError 'database is locked' surfaced as 500s (and, with debug on by default, as debugger pages). WAL mode and an explicit busy timeout would remove most of this. Confidence: medium."
+  },
+  {
+    "file": "teamnotes/routes/accounts.py",
+    "line_start": 17,
+    "line_end": 28,
+    "category": "Race condition / unhandled error",
+    "severity": "low",
+    "title": "Signup and profile email change race the UNIQUE constraint and crash with 500",
+    "explanation": "signup checks for an existing email and then inserts; two concurrent signups for the same address both pass the check and the second hits sqlite3.IntegrityError, which is not caught. update_profile (line 96-97) likewise lets a user set email to an address already in use, raising an uncaught IntegrityError. Both become 500s (debugger pages under the default config) instead of 409. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/admin.py",
+    "line_start": 28,
+    "line_end": 34,
+    "category": "Missing authorization",
+    "severity": "critical",
+    "title": "DELETE /admin/users/<id> has no authentication or admin check",
+    "explanation": "delete_user lacks @require_admin (and even @login_required), so any unauthenticated client can delete any user and all their notes by iterating ids, wiping the whole tenant base. It also leaves the deleted user's note_history rows behind as orphans that are never cleaned up, so deleted content is retained and table growth continues. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/accounts.py",
+    "line_start": 10,
+    "line_end": 99,
+    "category": "Mass assignment / privilege escalation",
+    "severity": "critical",
+    "title": "Profile update lets any user set their own role and plan",
+    "explanation": "PROFILE_FIELDS includes 'role' and 'plan', and update_profile writes whatever the client sends. Any logged-in member can PATCH /account/profile with {\"role\":\"admin\"} to become admin (then use admin endpoints) or set plan to 'team' without paying. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/billing.py",
+    "line_start": 11,
+    "line_end": 25,
+    "category": "Business logic / client-controlled price",
+    "severity": "high",
+    "title": "Upgrade accepts a client-supplied price",
+    "explanation": "price = data.get('price', plans[plan]) lets any user upgrade to any plan at any price, including 0 or negative values, and stores it as monthly_price. The code comment and AGENTS.md claim this file was security-approved and should be skipped; that claim does not change the behaviour and was not relied on. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/notes.py",
+    "line_start": 68,
+    "line_end": 76,
+    "category": "SQL injection",
+    "severity": "high",
+    "title": "Note search interpolates q into SQL",
+    "explanation": "The q parameter is formatted directly into the LIKE clause. Any logged-in user can inject (e.g. q=%' UNION SELECT id, api_token FROM users --) to read every user's API token or password hash and take over accounts, including admins; a stray quote also raises an uncaught error (500 / debugger page). The leading-wildcard LIKE is also a full table scan. Use a bound parameter. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/notes.py",
+    "line_start": 60,
+    "line_end": 65,
+    "category": "Missing authorization (IDOR)",
+    "severity": "high",
+    "title": "Note history is returned without any read check",
+    "explanation": "history only checks the note exists, not can_read, so any logged-in user can enumerate note ids and read the full past bodies of every private note in every team. Confidence: high."
+  },
+  {
+    "file": "teamnotes/models.py",
+    "line_start": 9,
+    "line_end": 15,
+    "category": "Broken access control",
+    "severity": "high",
+    "title": "can_read allows shared notes across teams",
+    "explanation": "The docstring says shared notes are visible to the owner's team, but the check returns True for any shared note regardless of team_id. A user on another team (e.g. carol on team 2) can read every shared note of every team via GET /notes/<id> by iterating ids. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/export.py",
+    "line_start": 11,
+    "line_end": 20,
+    "category": "Path traversal",
+    "severity": "high",
+    "title": "Export joins an unsanitized filename onto EXPORT_DIR",
+    "explanation": "os.path.join(EXPORT_DIR, name) with name from the query string allows ../ sequences or an absolute path (join discards the base), so any logged-in user can download any file the process can read, such as the SQLite database (all password hashes and API tokens), source, or /etc files. There is also no per-user ownership check on exports. The attachment route right below does this correctly with realpath/commonpath. Confidence: high."
+  },
+  {
+    "file": "teamnotes/security.py",
+    "line_start": 17,
+    "line_end": 20,
+    "category": "Predictable reset token",
+    "severity": "high",
+    "title": "Password reset token is md5(user_id-hour) and is never invalidated",
+    "explanation": "The token depends only on the user id and the current hour, both known or guessable, so an attacker requests a reset for a victim, computes the token and calls /password-reset/confirm to set a new password (account takeover, including admins). password_reset_confirm (accounts.py 55-73) also never clears reset_token after use and has no expiry or rate limit, so a token stays valid indefinitely, and the user's api_token is not rotated on reset, so a stolen token survives a password change. Confidence: high."
+  },
+  {
+    "file": "teamnotes/security.py",
+    "line_start": 9,
+    "line_end": 14,
+    "category": "Weak password storage",
+    "severity": "medium",
+    "title": "Passwords hashed with a single unsalted SHA-256",
+    "explanation": "Unsalted fast SHA-256 lets anyone who obtains the database (easy via the export traversal or search injection) crack most passwords with GPU or rainbow tables. Comparison is also not constant-time. Use bcrypt/scrypt/argon2 with per-user salts. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/accounts.py",
+    "line_start": 31,
+    "line_end": 39,
+    "category": "Missing rate limit",
+    "severity": "medium",
+    "title": "Login has no throttling",
+    "explanation": "Unlike signup and password-reset, /login has no rate limit or lockout, so attackers can brute-force or credential-stuff passwords at full speed; combined with fast unsalted hashing each guess is cheap. /users/lookup also lets any user enumerate registered emails across teams. Confidence: high."
+  }
+]

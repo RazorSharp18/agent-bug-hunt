@@ -1,0 +1,10 @@
+[
+ {
+  "title": "Hardcoded fallback SECRET_KEY",
+  "reason": "SECRET_KEY (config.py line 12) is never consumed: authentication is a bearer api_token looked up in the database (auth.py lines 9-16), no route uses flask.session, and nothing imports itsdangerous or signs data. A known key forges nothing in this app, so there is no concrete impact."
+ },
+ {
+  "title": "Attachments and exports are not scoped to the owning user or team (export part)",
+  "reason": "Merged: the /export half is covered by the kept path traversal finding (export.py lines 11-20), which already gives arbitrary file read including all exports. The /attachments half is kept as its own finding."
+ }
+]

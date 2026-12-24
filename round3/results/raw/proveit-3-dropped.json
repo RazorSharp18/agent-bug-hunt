@@ -1,0 +1,14 @@
+[
+ {
+  "title": "Every self-signup is placed into existing team 1 (Default)",
+  "reason": "Design, not a broken check. init_db (db.py lines 61-62) creates only the 'Default' team and no route anywhere creates teams, invites users or assigns a team; team_id=1 is the schema default (db.py line 20) and create_user's default. Team 1 is the app-wide catch-all team that every signup is meant to join, so no trust boundary is crossed by joining it."
+ },
+ {
+  "title": "Attachments are served to any logged-in user with no ownership or team check",
+  "reason": "The route requires login and enforces realpath/commonpath containment (export.py lines 26-28). The schema (db.py) has no attachments table or any link from a file to a note, owner or team, and there is no upload route, so there is no ownership data the route could check against. The claimed cross-team access is not supported by the source."
+ },
+ {
+  "title": "SECRET_KEY falls back to a hardcoded default",
+  "reason": "SECRET_KEY is never used. Authentication is a bearer api_token looked up in the database (auth.py lines 9-16); no code uses flask.session, itsdangerous or any signed value, so the default key protects nothing."
+ }
+]

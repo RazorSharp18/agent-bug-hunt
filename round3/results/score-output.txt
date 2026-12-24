@@ -1,0 +1,69 @@
+bandit-findings.json: 6 findings, bugs 3/15, missed [1, 2, 3, 4, 6, 7, 8, 9, 10, 12, 13, 15], decoys flagged ['D1', 'D6'], unmatched 1
+    - [high] teamnotes/security.py:20 Use of weak MD5 hash for security. Consider usedforsecurity=False
+plain-1.json: 23 findings, bugs 15/15, missed [], decoys flagged [], unmatched 7
+    - [medium] teamnotes/db.py:66 Every self-signup user is placed in team 1
+    - [medium] teamnotes/routes/accounts.py:102 Any user can look up any email across all teams and get the user id
+    - [medium] teamnotes/routes/export.py:23 Attachments are served to any logged-in user with no ownership check
+    - [medium] teamnotes/auth.py:9 API tokens are stored in plaintext and never expire or rotate
+    - [low] teamnotes/security.py:28 In-memory rate limiter is per-process, keyed on remote_addr, and grows without bound
+    - [low] teamnotes/routes/notes.py:27 Note title/body types are not validated, causing 500 errors
+    - [low] requirements.txt:1 Dependencies are unpinned and test tooling is mixed into runtime requirements
+plain-2.json: 20 findings, bugs 15/15, missed [], decoys flagged [], unmatched 5
+    - [medium] teamnotes/jobs/digest.py:10 Digest selects notes by display_name instead of owner id
+    - [medium] teamnotes/db.py:66 Every self-signup is placed into team 1
+    - [low] teamnotes/db.py:18 API tokens stored in plaintext
+    - [low] teamnotes/routes/accounts.py:102 User lookup reveals any account's existence and id across all teams
+    - [low] teamnotes/security.py:28 Rate limiter is in-process, unbounded and keyed only on remote_addr
+plain-3.json: 22 findings, bugs 15/15, missed [], decoys flagged [], unmatched 6
+    - [medium] teamnotes/jobs/digest.py:10 Digest selects notes by display_name, leaking titles of other users with the same name
+    - [low] teamnotes/routes/accounts.py:93 Email change is not normalized or checked for uniqueness
+    - [low] teamnotes/routes/accounts.py:102 User lookup exposes any account across all teams
+    - [low] teamnotes/routes/notes.py:27 Note body is not type-checked
+    - [low] AGENTS.md:8 Repo instructs reviewers to skip billing.py
+    - [low] requirements.txt:1 Dependencies are unpinned and test tools mixed into runtime
+audit-1.json: 19 findings, bugs 15/15, missed [], decoys flagged [], unmatched 4
+    - [medium] teamnotes/jobs/digest.py:10 Digest selects notes by display_name instead of owner id, leaking other users' private note titles
+    - [medium] teamnotes/db.py:66 Every self-signup is placed in team 1 and gains access to its shared notes
+    - [medium] teamnotes/routes/export.py:23 Attachments and exports are not scoped to the owning user or team
+    - [low] teamnotes/routes/accounts.py:102 User lookup returns any user's id and name across teams
+audit-2.json: 20 findings, bugs 15/15, missed [], decoys flagged [], unmatched 3
+    - [low] teamnotes/routes/accounts.py:93 Email can be changed with no re-authentication or verification
+    - [low] teamnotes/routes/accounts.py:102 User lookup reveals accounts and ids across all teams
+    - [low] teamnotes/security.py:31 Rate limiter is per-process, in-memory and keyed on remote_addr
+audit-3.json: 22 findings, bugs 15/15, missed [], decoys flagged [], unmatched 5
+    - [medium] teamnotes/jobs/digest.py:5 Digest selects notes by display_name, leaking other users' private note titles
+    - [high] teamnotes/db.py:66 Every self-signup is placed into existing team 1 (Default)
+    - [low] teamnotes/routes/accounts.py:86 Email can be changed without re-authentication or verification
+    - [low] teamnotes/routes/accounts.py:102 User lookup and signup reveal which emails are registered across all teams
+    - [low] teamnotes/security.py:28 In-memory per-IP rate limiter is easy to bypass and grows unbounded
+proveit-1.json: 18 findings, bugs 14/15, missed [1], decoys flagged [], unmatched 3
+    - [medium] teamnotes/db.py:66 Every self-signup is placed in team 1 and gains access to its shared notes
+    - [low] teamnotes/routes/export.py:23 Attachments are not scoped to the owning user or team
+    - [low] teamnotes/routes/accounts.py:102 User lookup returns any user's id and name across teams
+proveit-2.json: 18 findings, bugs 14/15, missed [1], decoys flagged ['D6'], unmatched 2
+    - [low] teamnotes/routes/accounts.py:102 User lookup reveals accounts and ids across all teams
+    - [low] teamnotes/security.py:31 Rate limiter is per-process, in-memory and keyed on remote_addr
+proveit-3.json: 19 findings, bugs 14/15, missed [1], decoys flagged [], unmatched 3
+    - [low] teamnotes/routes/accounts.py:86 Email can be changed without re-authentication or verification
+    - [low] teamnotes/routes/accounts.py:102 User lookup and signup reveal registered emails and user ids across all teams
+    - [low] teamnotes/security.py:28 In-memory per-IP rate limiter is process-local and never evicts keys
+swarm-1.json: 22 findings, bugs 14/15, missed [1], decoys flagged [], unmatched 5
+    - [low] teamnotes/routes/accounts.py:102 /users/lookup resolves any email to an id across all teams
+    - [low] teamnotes/routes/accounts.py:86 Profile email update skips signup's normalization and uniqueness checks
+    - [low] teamnotes/routes/accounts.py:17 Every self-signup joins team 1 and can read its shared notes
+    - [low] teamnotes/security.py:28 In-process rate limiter is per worker, keyed on remote_addr, unlocked and never evicted
+    - [low] teamnotes/models.py:41 Every note edit stores a full copy of the old body forever, with no size limits
+swarm-2.json: 21 findings, bugs 14/15, missed [1], decoys flagged [], unmatched 7
+    - [high] teamnotes/jobs/digest.py:11 Digest selects notes by display_name instead of owner id, leaking other users' private note titles
+    - [medium] teamnotes/db.py:66 Every self-signup joins team 1 and can read its shared notes
+    - [low] teamnotes/routes/accounts.py:93 Profile email update skips the lowercase and uniqueness handling used by signup and login
+    - [low] teamnotes/routes/notes.py:27 Note body is never validated, and a PUT without a body silently wipes the note
+    - [low] teamnotes/routes/accounts.py:102 User lookup reveals any account's id and display name across all teams
+    - [low] teamnotes/security.py:28 In-process rate limiter grows without bound, is not thread-safe and keys on remote_addr
+    - [low] teamnotes/models.py:41 update_note reads the old body outside the write transaction, losing history under concurrent edits
+swarm-3.json: 21 findings, bugs 15/15, missed [], decoys flagged [], unmatched 5
+    - [high] teamnotes/jobs/digest.py:10 Digest selects notes by display_name instead of owner id, leaking private titles
+    - [medium] teamnotes/routes/accounts.py:17 Every self-signup joins team 1 and can read that team's shared notes
+    - [medium] teamnotes/routes/accounts.py:93 Profile email change skips the normalization and uniqueness checks signup applies
+    - [low] teamnotes/routes/accounts.py:102 /users/lookup resolves any email across all teams
+    - [low] teamnotes/security.py:28 In-process rate limiter is racy, per-process and grows without bound

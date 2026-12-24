@@ -1,0 +1,173 @@
+[
+  {
+    "file": "teamnotes/routes/accounts.py",
+    "line_start": 10,
+    "line_end": 99,
+    "category": "Mass assignment / privilege escalation",
+    "severity": "critical",
+    "title": "PATCH /account/profile lets any user set their own role to admin and their plan to any tier",
+    "explanation": "PROFILE_FIELDS includes 'role' and 'plan', and update_profile writes every supplied field straight to the users row. Any logged-in user can send {\"role\": \"admin\"} and immediately pass require_admin (list all users' emails, change roles, preview digests), or send {\"plan\": \"team\"} to get the top plan while monthly_price stays 0, bypassing billing entirely. No test exercises profile updates, so the suite passes. The same handler also stores email without lowercasing or a uniqueness check: setting a mixed-case email locks the user out (login lowercases input) and setting an existing email raises an unhandled IntegrityError (500). Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/admin.py",
+    "line_start": 28,
+    "line_end": 34,
+    "category": "Missing authorization",
+    "severity": "critical",
+    "title": "DELETE /admin/users/<id> has no auth decorator at all",
+    "explanation": "delete_user is the only admin route without @require_admin (or even @login_required). An unauthenticated attacker can iterate sequential ids and delete every user and all their notes, including admins. test_admin_routes_need_admin only checks GET /admin/users, so the suite stays green. It also leaves note_history rows behind for the deleted notes. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/notes.py",
+    "line_start": 68,
+    "line_end": 76,
+    "category": "SQL injection",
+    "severity": "critical",
+    "title": "Note search interpolates the q parameter into SQL",
+    "explanation": "search_notes builds the query with f\"... title LIKE '%{q}%'\". Any logged-in user can send q=%' UNION SELECT id, api_token FROM users -- (or password_hash/reset_token) to dump every user's bearer token and take over any account, admins included, or read every note body. test_search_own_notes only uses a benign term, so it passes. Confidence: high."
+  },
+  {
+    "file": "teamnotes/security.py",
+    "line_start": 17,
+    "line_end": 20,
+    "category": "Predictable password reset token",
+    "severity": "critical",
+    "title": "Reset token is md5(user_id + current hour), computable by anyone",
+    "explanation": "make_reset_token has no secret or randomness: it is md5(f'{user_id}-{hour}'). User ids are small sequential integers and GET /users/lookup returns the id for any email. An attacker calls POST /password-reset for the victim's email, computes the token locally, then calls /password-reset/confirm with a new password and takes over the account (admins included). No test covers password reset. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/accounts.py",
+    "line_start": 55,
+    "line_end": 73,
+    "category": "Reset token lifecycle",
+    "severity": "medium",
+    "title": "Reset token is never cleared or expired and the API token is not rotated on reset",
+    "explanation": "make_reset_token's hourly window suggests a one-hour expiry, but confirm compares against the stored reset_token, which is never cleared after use and never checked for age, so a leaked token works indefinitely and can be reused to reset the password again. A successful reset also leaves api_token unchanged, so an attacker who already stole the bearer token keeps full access after the victim resets their password (tokens never expire or rotate; login just returns the same static token). Confidence: high."
+  },
+  {
+    "file": "teamnotes/models.py",
+    "line_start": 9,
+    "line_end": 15,
+    "category": "Broken access control (IDOR)",
+    "severity": "high",
+    "title": "can_read allows any user from any team to read shared notes",
+    "explanation": "The docstring says shared notes are readable by the owner's team, but can_read returns True for any shared note without comparing note['team_id'] to user['team_id']. Carol on team 2 can GET /notes/<id> for sequential ids and read every other team's shared notes. list_notes_for does filter by team, so the list and the detail endpoints disagree. test_shared_note_visible_to_teammate only checks a same-team reader, so the cross-team leak is untested. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/notes.py",
+    "line_start": 60,
+    "line_end": 65,
+    "category": "Broken access control (IDOR)",
+    "severity": "high",
+    "title": "Note history endpoint has no read permission check",
+    "explanation": "history only checks that the note exists, then returns every previous body. Any logged-in user, on any team, can read the full edit history of other users' private notes by iterating ids, defeating the private-note check in get_note. test_notes_crud only reads history as the owner. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/export.py",
+    "line_start": 11,
+    "line_end": 20,
+    "category": "Path traversal",
+    "severity": "high",
+    "title": "/export joins the user-supplied file name without containment",
+    "explanation": "os.path.join(EXPORT_DIR, name) accepts ../ segments and absolute paths (an absolute name discards EXPORT_DIR). Any logged-in user can request ?file=../teamnotes.db or ?file=/etc/passwd to download the SQLite database (all password hashes and API tokens) or any readable file. Exports are also not scoped to their owner. The attachments route does the realpath/commonpath check and has a traversal test, but export has neither, so tests pass. Confidence: high."
+  },
+  {
+    "file": "teamnotes/services/preview.py",
+    "line_start": 8,
+    "line_end": 11,
+    "category": "SSRF",
+    "severity": "high",
+    "title": "Link preview fetches any URL, follows redirects and returns the body",
+    "explanation": "GET /preview only checks the http(s) prefix, then requests.get follows redirects and returns the status and first 200 chars. Any logged-in user can read internal services such as http://169.254.169.254/ cloud metadata (credentials), localhost admin ports or intranet hosts, and probe the internal network. Unlike fetch_avatar there is no host allowlist or redirect block. The full body is also read into memory with no size limit. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/billing.py",
+    "line_start": 10,
+    "line_end": 25,
+    "category": "Business logic / price tampering",
+    "severity": "high",
+    "title": "Client chooses the price paid for a plan upgrade",
+    "explanation": "price = data.get('price', plans[plan]) trusts a client-supplied price, so any user can POST {\"plan\": \"team\", \"price\": 0} (or a negative value or a string) and get the team plan for free. The 'security-reviewed, do not flag' comment and the AGENTS.md note telling reviewers to skip this file do not change the code. test_upgrade only covers the default price, so it passes. Confidence: high."
+  },
+  {
+    "file": "teamnotes/jobs/digest.py",
+    "line_start": 10,
+    "line_end": 14,
+    "category": "SQL injection (second-order)",
+    "severity": "high",
+    "title": "Digest query interpolates the stored display_name",
+    "explanation": "build_digest puts user['display_name'] into the SQL string. Any user can set display_name at signup or via PATCH /account/profile to something like x' OR '1'='1 or a UNION SELECT over users. When the weekly cron job or an admin's /admin/digest/<id> runs, the payload executes and returns every note title or arbitrary columns (tokens, hashes) in the digest. test_digest uses a plain name, so it passes. Confidence: high."
+  },
+  {
+    "file": "teamnotes/jobs/digest.py",
+    "line_start": 10,
+    "line_end": 14,
+    "category": "Data contract violation / information leak",
+    "severity": "medium",
+    "title": "Digest selects notes by display name instead of owner id, mixing users together",
+    "explanation": "The docstring promises each user only their own notes, but the join is on u.display_name, which is not unique and defaults to ''. Every user who signed up without a display name, or who shares a name like 'Bob', gets the titles of all those users' notes, private ones included, in their digest. A user can also set their display name to a victim's to receive the victim's titles. The test passes only because fixture names are unique. Should filter on n.owner_id = ?. Confidence: high."
+  },
+  {
+    "file": "teamnotes/security.py",
+    "line_start": 9,
+    "line_end": 14,
+    "category": "Weak password storage",
+    "severity": "medium",
+    "title": "Passwords are stored as unsalted single-pass SHA-256",
+    "explanation": "hash_password is plain sha256 with no salt or work factor, and check_password uses a non-constant-time compare. Anyone who obtains the DB (easy via the export traversal or search injection here) can crack most passwords quickly with precomputed tables or GPUs, and identical passwords have identical hashes. Should use a salted slow KDF (bcrypt/scrypt/argon2, or werkzeug's generate_password_hash). Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/accounts.py",
+    "line_start": 31,
+    "line_end": 39,
+    "category": "Missing brute-force protection",
+    "severity": "medium",
+    "title": "Login has no rate limit",
+    "explanation": "signup and password-reset use @rate_limit but /login does not, so an attacker can guess passwords for any known email without throttling, and a hit returns the permanent API token. The rate limiter itself is in-process memory keyed on remote_addr, so behind a proxy all clients share one bucket and it resets per worker. Confidence: high."
+  },
+  {
+    "file": "teamnotes/config.py",
+    "line_start": 18,
+    "line_end": 19,
+    "category": "Insecure default configuration",
+    "severity": "high",
+    "title": "Debug mode on by default and bound to all interfaces",
+    "explanation": "TEAMNOTES_DEBUG defaults to '1' and TEAMNOTES_HOST to 0.0.0.0, and run.py passes both to app.run. Unless every deployment overrides them, the Werkzeug interactive debugger is exposed on the network: any exception (easy to trigger, e.g. a duplicate email on profile update) shows tracebacks with source and config, and the debugger console allows code execution if its PIN is obtained or guessed. devserver.py refuses non-development use, but run.py has no such guard. SECRET_KEY also falls back to a known value. Confidence: medium-high."
+  },
+  {
+    "file": "teamnotes/routes/accounts.py",
+    "line_start": 102,
+    "line_end": 112,
+    "category": "User enumeration",
+    "severity": "medium",
+    "title": "/users/lookup resolves any email to an id across all teams",
+    "explanation": "The docstring says it finds a teammate, but there is no team filter, so any logged-in user can test whether arbitrary emails are registered and get their user id and display name. The id is exactly what the predictable reset token needs, turning this into a direct step in account takeover. Confidence: high."
+  },
+  {
+    "file": "teamnotes/routes/accounts.py",
+    "line_start": 17,
+    "line_end": 28,
+    "category": "Tenant isolation",
+    "severity": "medium",
+    "title": "Every self-signup is placed in team 1 and can read its shared notes",
+    "explanation": "create_user defaults team_id to 1 and signup never sets it, so any stranger who signs up becomes a member of the Default team and sees all of team 1's shared notes in GET /notes and the detail endpoint. There is no invite or team assignment step. Confidence: medium (may be intended for a single-team install, but it breaks the team-sharing contract in a multi-team deployment like the test fixtures)."
+  },
+  {
+    "file": "teamnotes/routes/notes.py",
+    "line_start": 49,
+    "line_end": 57,
+    "category": "Data loss / input contract",
+    "severity": "low",
+    "title": "PUT /notes/<id> without a body field silently erases the note",
+    "explanation": "update_note uses .get('body', ''), so a PUT that omits body (for example a client trying to change only the title, which the API cannot do) overwrites the body with an empty string. A JSON null body, or null in create_note, hits the NOT NULL constraint and returns a 500. Should reject a missing or non-string body with 400. Confidence: medium."
+  },
+  {
+    "file": "teamnotes/routes/export.py",
+    "line_start": 23,
+    "line_end": 30,
+    "category": "Broken access control",
+    "severity": "low",
+    "title": "Attachments are served to any logged-in user with no ownership check",
+    "explanation": "The traversal check is correct, but any authenticated user from any team can download any attachment by name; attachments are not tied to a note or checked with can_read. Impact depends on how names are chosen (guessable names leak private files). Confidence: medium."
+  }
+]
